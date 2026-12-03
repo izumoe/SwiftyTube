@@ -89,7 +89,11 @@ public final class CipherWebView: NSObject {
         } else {
             SwiftyTubeLog.debug("No config for hash \(hash), trying heuristic extraction")
             let extracted = try? await extractor.extract(from: playerJs, playerHash: hash)
-            if let js = extracted?.sigJs, !js.isEmpty {
+            if let sigExpr = extracted?.sigExpression, !sigExpr.isEmpty {
+                sigConfig = sigExpr
+                isExpression = true
+                SwiftyTubeLog.debug("Heuristic sig expression extracted: \(sigExpr)")
+            } else if let js = extracted?.sigJs, !js.isEmpty {
                 let raw = js.hasPrefix("(") && js.hasSuffix(")") ? String(js.dropFirst().dropLast()) : js
                 sigConfig = raw
                 isExpression = false

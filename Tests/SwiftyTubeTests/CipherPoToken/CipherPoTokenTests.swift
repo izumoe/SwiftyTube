@@ -77,6 +77,33 @@ struct CipherPoTokenTests {
         #expect(found.sigJs.contains("join"))
     }
 
+    @Test("Heuristic extraction finds modern alr sig expression and ignores split(':') helpers")
+    func heuristicModernSigExpressionAndCache() async throws {
+        let colonSplitHelperAndModernBuilder = """
+        var x=function(a){var b=1;a=a.split(":");for(var c=[];b>0&&a.length;)c.push(a.shift()),b--;a.length&&c.push(a.join(":"));return c};
+        ZK=function(a,b,c){a=new g.nn(a,!0);a.set("alr","yes");c&&(c=Kl(32,7392,nB(12,6369,c)),a[aa[10]](b,JG(16,524,c)));return a};
+        """
+        let extractor = FunctionNameExtractor()
+        let hash = "test_" + UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+        defer { UserDefaults.standard.removeObject(forKey: "swiftytube.heuristicCipher.\(hash)") }
+
+        let found = try await extractor.extract(from: colonSplitHelperAndModernBuilder, playerHash: hash)
+        #expect(found.sigExpression == "Kl(32,7392,INPUT)")
+        #expect(found.nClass == "nn")
+        #expect(found.sigJs.isEmpty)
+
+        // Cached entry for the same playerHash resolves without rescanning player.js.
+        let cached = try await extractor.extract(from: "", playerHash: hash)
+        #expect(cached.sigExpression == "Kl(32,7392,INPUT)")
+        #expect(cached.nClass == "nn")
+
+        // Colon-splitter helper alone must not trigger a false sigJs match.
+        let helperOnly = #"var x=function(a){var b=1;a=a.split(":");return a.join(":");};"#
+        let noSig = try await extractor.extract(from: helperOnly)
+        #expect(noSig.sigJs.isEmpty)
+        #expect(noSig.sigExpression == nil)
+    }
+
     @Test("HTML patch exports cipher entry points")
     func htmlPatch() {
         let patched = CipherHTMLBuilder.patchPlayerJs(

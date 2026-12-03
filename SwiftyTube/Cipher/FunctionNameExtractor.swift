@@ -12,22 +12,38 @@ public actor FunctionNameExtractor {
     public static let shared = FunctionNameExtractor()
 
     /// Result of extracting cipher functions from player.js.
-    public struct ExtractedFunctions: Sendable {
+    public struct ExtractedFunctions: Codable, Sendable {
         /// Sig function body, callable.
         public var sigJs: String
         /// n-transform body, callable.
         public var nJs: String?
         /// URL builder class on `window.g`.
         public var nClass: String?
+        /// Modern call expression matching `player_configs.json` (e.g. `Kl(32,7392,INPUT)`).
+        public var sigExpression: String?
 
-        public init(sigJs: String, nJs: String? = nil, nClass: String? = nil) {
+        public init(
+            sigJs: String,
+            nJs: String? = nil,
+            nClass: String? = nil,
+            sigExpression: String? = nil
+        ) {
             self.sigJs = sigJs
             self.nJs = nJs
             self.nClass = nClass
+            self.sigExpression = sigExpression
+        }
+
+        fileprivate var hasExtractedData: Bool {
+            !sigJs.isEmpty
+                || !(sigExpression ?? "").isEmpty
+                || !(nClass ?? "").isEmpty
+                || !(nJs ?? "").isEmpty
         }
     }
 
     private let configStore: PlayerConfigStore
+    private var heuristicCache: [String: ExtractedFunctions] = [:]
 
     public init(configStore: PlayerConfigStore = .shared) {
         self.configStore = configStore
@@ -63,8 +79,33 @@ public actor FunctionNameExtractor {
             }
         }
 
+        // Check per-hash heuristic cache before scanning player.js.
+        if let hash = playerHash, !hash.isEmpty {
+            if let memCached = heuristicCache[hash] {
+                return memCached
+            }
+            let defaultsKey = Self.heuristicDefaultsKey(for: hash)
+            if let data = UserDefaults.standard.data(forKey: defaultsKey),
+               let diskCached = try? JSONDecoder().decode(ExtractedFunctions.self, from: data),
+               diskCached.hasExtractedData {
+                heuristicCache[hash] = diskCached
+                return diskCached
+            }
+        }
+
         // Fallback to heuristic extraction.
-        return try extractHeuristic(from: playerJs)
+        let extracted = try extractHeuristic(from: playerJs)
+        if let hash = playerHash, !hash.isEmpty, extracted.hasExtractedData {
+            heuristicCache[hash] = extracted
+            if let data = try? JSONEncoder().encode(extracted) {
+                UserDefaults.standard.set(data, forKey: Self.heuristicDefaultsKey(for: hash))
+            }
+        }
+        return extracted
+    }
+
+    private static func heuristicDefaultsKey(for hash: String) -> String {
+        "swiftytube.heuristicCipher.\(hash)"
     }
 
     /// Extracts the signature timestamp from player.js.
@@ -84,14 +125,33 @@ public actor FunctionNameExtractor {
     // MARK: - Heuristic Extraction
 
     private func extractHeuristic(from js: String) throws -> ExtractedFunctions {
-        let sigBody = extractCipherFunctionHeuristic(js)
-        let nBody = extractNFunctionHeuristic(js)
+        let sigExpression = extractSigExpressionHeuristic(js)
         let nClass = extractNClassHeuristic(js)
+        let sigBody = sigExpression == nil ? extractCipherFunctionHeuristic(js) : nil
+        let nBody = nClass == nil ? extractNFunctionHeuristic(js) : nil
         return ExtractedFunctions(
             sigJs: sigBody.map { wrapSigFunction($0) } ?? "",
             nJs: nBody.map { wrapNFunction($0) },
-            nClass: nClass
+            nClass: nClass,
+            sigExpression: sigExpression
         )
+    }
+
+    /// Extracts modern cipher expression callsites near `set("alr","yes")`.
+    private func extractSigExpressionHeuristic(_ js: String) -> String? {
+        let pattern = #"set\(["']alr["'],\s*["']yes["']\)[^}]{0,120}?([A-Za-z0-9_$]+)\((\d+),\s*(\d+),\s*(?:decodeURIComponent\(|[A-Za-z0-9_$]+\(\d+,\s*\d+,\s*)"#
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: []) else {
+            return nil
+        }
+        let nsJs = js as NSString
+        guard let match = regex.firstMatch(in: js, range: NSRange(location: 0, length: nsJs.length)),
+              match.numberOfRanges >= 4 else {
+            return nil
+        }
+        let fn = nsJs.substring(with: match.range(at: 1))
+        let arg1 = nsJs.substring(with: match.range(at: 2))
+        let arg2 = nsJs.substring(with: match.range(at: 3))
+        return "\(fn)(\(arg1),\(arg2),INPUT)"
     }
 
     /// Deobfuscation fn: needs .split("") + .join("").
@@ -159,8 +219,8 @@ public actor FunctionNameExtractor {
 
     /// A cipher function must contain both `.split("")` and `.join("")`.
     private func hasCipherPatterns(_ body: String) -> Bool {
-        let hasSplit = body.contains(#".split(""#) || body.contains(".split('')")
-        let hasJoin = body.contains(#".join(""#) || body.contains(".join('')")
+        let hasSplit = body.contains(#".split("")"#) || body.contains(".split('')")
+        let hasJoin = body.contains(#".join("")"#) || body.contains(".join('')")
         return hasSplit && hasJoin
     }
 
