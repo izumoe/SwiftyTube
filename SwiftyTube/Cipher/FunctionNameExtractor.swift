@@ -121,7 +121,7 @@ public actor FunctionNameExtractor {
         let matches = funcRegex.matches(in: js, range: fullRange)
         for match in matches {
             let start = match.range.location
-            guard let end = findMatchingBrace(js, from: start) else { continue }
+            guard let end = findMatchingBrace(nsJs, from: start, maxLength: maxBodyLength) else { continue }
             let bodyRange = NSRange(location: start, length: end - start + 1)
             guard bodyRange.length < maxBodyLength else { continue }
 
@@ -140,7 +140,7 @@ public actor FunctionNameExtractor {
         let methodMatches = methodRegex.matches(in: js, range: fullRange)
         for match in methodMatches {
             let start = match.range.location
-            guard let end = findMatchingBrace(js, from: start) else { continue }
+            guard let end = findMatchingBrace(nsJs, from: start, maxLength: maxBodyLength) else { continue }
             let bodyRange = NSRange(location: start, length: end - start + 1)
             guard bodyRange.length < maxBodyLength else { continue }
 
@@ -189,32 +189,46 @@ public actor FunctionNameExtractor {
     // MARK: - Brace Matching
 
     /// Closing-brace match from the first `{` at/after `from`.
-    private func findMatchingBrace(_ str: String, from start: Int) -> Int? {
-        let index = str.index(str.startIndex, offsetBy: start)
-        // Find the first `{` from `start`.
-        guard let openBrace = str[index...].firstIndex(of: "{") else { return nil }
-        let openOffset = str.distance(from: str.startIndex, to: openBrace)
+    private func findMatchingBrace(_ str: NSString, from start: Int, maxLength: Int? = nil) -> Int? {
+        let totalLength = str.length
+        guard start >= 0, start < totalLength else { return nil }
+
+        let limit = maxLength.map { min(totalLength, start + $0) } ?? totalLength
+        let openBraceUnit: unichar = 0x7B // '{'
+        let closeBraceUnit: unichar = 0x7D // '}'
+        let backslashUnit: unichar = 0x5C // backslash
+        let singleQuoteUnit: unichar = 0x27 // single quote
+        let doubleQuoteUnit: unichar = 0x22 // double quote
+
+        var openOffset: Int?
+        for idx in start ..< limit where str.character(at: idx) == openBraceUnit {
+            openOffset = idx
+            break
+        }
+        guard let openOffset else { return nil }
 
         var depth = 0
         var inSingleQuote = false
         var inDoubleQuote = false
         var escaped = false
 
-        for offset in openOffset ..< str.count {
-            let char = str[str.index(str.startIndex, offsetBy: offset)]
+        for offset in openOffset ..< limit {
+            let unit = str.character(at: offset)
 
             if escaped {
                 escaped = false
                 continue
             }
 
-            if char == "\\" { escaped = true; continue }
+            if unit == backslashUnit { escaped = true; continue }
 
-            if char == "'" && !inDoubleQuote { inSingleQuote.toggle(); continue }
-            if char == "\"" && !inSingleQuote { inDoubleQuote.toggle(); continue }
+            if unit == singleQuoteUnit && !inDoubleQuote { inSingleQuote.toggle(); continue }
+            if unit == doubleQuoteUnit && !inSingleQuote { inDoubleQuote.toggle(); continue }
 
             if !inSingleQuote && !inDoubleQuote {
-                if char == "{" { depth += 1 } else if char == "}" {
+                if unit == openBraceUnit {
+                    depth += 1
+                } else if unit == closeBraceUnit {
                     depth -= 1
                     if depth == 0 { return offset }
                 }
@@ -233,7 +247,7 @@ public actor FunctionNameExtractor {
             return nil
         }
         let start = match.range.location
-        guard let end = findMatchingBrace(js, from: start) else { return nil }
+        guard let end = findMatchingBrace(nsJs, from: start) else { return nil }
         return nsJs.substring(with: NSRange(location: start, length: end - start + 1))
     }
 
