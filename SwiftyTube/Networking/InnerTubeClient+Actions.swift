@@ -206,6 +206,92 @@ public extension InnerTubeClient {
         )
     }
 
+    /// Fetches selectable Google / Brand accounts (`account/accounts_list`).
+    func accountsList(
+        client: YouTubeClient? = nil,
+        locale: YouTubeLocale? = nil,
+        poToken: String? = nil
+    ) async throws -> [BrandAccountInfo] {
+        var body: [String: Any] = ["context": contextDict(client: client, locale: locale)]
+        if let poToken { body["serviceIntegrityDimensions"] = ["poToken": poToken] }
+        let json = try await post(endpoint: "account/accounts_list", body: body, client: client)
+        return Self.extractBrandAccounts(from: json)
+    }
+
+    static func extractBrandAccounts(from json: [String: Any]) -> [BrandAccountInfo] {
+        var renderers: [[String: Any]] = []
+        collectAccountItemRenderers(in: json, into: &renderers)
+
+        var seenTokens = Set<String>()
+        var results: [BrandAccountInfo] = []
+
+        for renderer in renderers {
+            if renderer["isDisabled"] as? Bool == true { continue }
+            guard let name = InnerTubeJSON.runsText(renderer["accountName"] as? [String: Any]),
+                  !name.isEmpty else {
+                continue
+            }
+
+            let handle = InnerTubeJSON.runsText(renderer["channelHandle"] as? [String: Any])
+            let byline = InnerTubeJSON.runsText(renderer["accountByline"] as? [String: Any])
+            let thumbnails = (renderer["accountPhoto"] as? [String: Any])?["thumbnails"] as? [[String: Any]]
+            let isSelected = (renderer["isSelected"] as? Bool) ?? false
+
+            let tokens = (renderer["serviceEndpoint"] as? [String: Any])?["selectActiveIdentityEndpoint"] as? [String: Any]
+            let supportedTokens = tokens?["supportedTokens"] as? [[String: Any]] ?? []
+            var dataSyncId: String?
+            for token in supportedTokens {
+                if let ds = (token["datasyncIdToken"] as? [String: Any])?["datasyncIdToken"] as? String,
+                   !ds.isEmpty {
+                    dataSyncId = ds
+                    break
+                }
+            }
+            if dataSyncId == nil {
+                for token in supportedTokens {
+                    if let gaia = (token["accountStateToken"] as? [String: Any])?["obfuscatedGaiaId"] as? String,
+                       !gaia.isEmpty {
+                        dataSyncId = gaia
+                        break
+                    }
+                }
+            }
+
+            let pageId = RequestBuilder.pageId(from: dataSyncId)
+            let dedupKey = "\(name)|\(dataSyncId ?? "")"
+            guard seenTokens.insert(dedupKey).inserted else { continue }
+
+            results.append(
+                BrandAccountInfo(
+                    name: name,
+                    handle: handle,
+                    byline: byline,
+                    thumbnailUrl: InnerTubeJSON.lastThumbnailURL(thumbnails),
+                    dataSyncId: dataSyncId,
+                    pageId: pageId,
+                    isSelected: isSelected
+                )
+            )
+        }
+
+        return results
+    }
+
+    private static func collectAccountItemRenderers(in node: Any, into results: inout [[String: Any]]) {
+        if let dict = node as? [String: Any] {
+            if let renderer = dict["accountItemRenderer"] as? [String: Any] {
+                results.append(renderer)
+            }
+            for value in dict.values {
+                collectAccountItemRenderers(in: value, into: &results)
+            }
+        } else if let array = node as? [Any] {
+            for item in array {
+                collectAccountItemRenderers(in: item, into: &results)
+            }
+        }
+    }
+
     /// The account header links the viewer's own channel. Its nesting varies
     /// (browse endpoint vs. channel URL), so scan the header subtree for the
     /// first canonical "UC…" channel id.

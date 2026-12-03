@@ -38,6 +38,9 @@ enum RequestBuilder: Sendable {
             // cookies belong to in multi-login profiles, else mutations 401.
             request.setValue("\(auth.authUserIndex ?? 0)", forHTTPHeaderField: "X-Goog-AuthUser")
             request.setValue("true", forHTTPHeaderField: "X-Youtube-Bootstrap-Logged-In")
+            if let pageId = Self.pageId(from: auth.dataSyncId) {
+                request.setValue(pageId, forHTTPHeaderField: "X-Goog-PageId")
+            }
             if !auth.cookies.isEmpty {
                 let cookieString = auth.cookies
                     .map { "\($0.key)=\($0.value)" }
@@ -51,6 +54,21 @@ enum RequestBuilder: Sendable {
 
         request.httpBody = try? JSONSerialization.data(withJSONObject: body)
         return request
+    }
+
+    static func pageId(from dataSyncId: String?) -> String? {
+        guard let raw = dataSyncId?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty else {
+            return nil
+        }
+        if raw.contains("||") {
+            let parts = raw.components(separatedBy: "||")
+            if parts.count >= 2, !parts[0].isEmpty, !parts[1].isEmpty {
+                return parts[0]
+            }
+            return nil
+        }
+        return raw
     }
 
     /// Prefers the modern `_u` triple-hash form when the session carries a
@@ -111,6 +129,9 @@ enum RequestBuilder: Sendable {
 
         if client.loginSupported {
             request.setValue("\(auth.authUserIndex ?? 0)", forHTTPHeaderField: "X-Goog-AuthUser")
+            if let pageId = Self.pageId(from: auth.dataSyncId) {
+                request.setValue(pageId, forHTTPHeaderField: "X-Goog-PageId")
+            }
             if !auth.cookies.isEmpty {
                 let cookieString = auth.cookies
                     .map { "\($0.key)=\($0.value)" }

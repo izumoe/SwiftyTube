@@ -107,4 +107,109 @@ struct RequestBuilderTests {
         )
         #expect(request.value(forHTTPHeaderField: "X-Goog-AuthUser") == "1")
     }
+
+    @Test("PageId header is sent only for brand accounts and omitted for primary accounts")
+    func brandAccountPageIdHeader() {
+        #expect(RequestBuilder.pageId(from: nil) == nil)
+        #expect(RequestBuilder.pageId(from: "123456789||") == nil)
+        #expect(RequestBuilder.pageId(from: "1029384756||987654321") == "1029384756")
+        #expect(RequestBuilder.pageId(from: "1029384756") == "1029384756")
+
+        let brandAuth = AuthState(
+            cookies: ["SAPISID": "sid"],
+            dataSyncId: "1029384756||987654321"
+        )
+        let brandRequest = RequestBuilder.buildRequest(
+            config: .music,
+            endpoint: "browse",
+            body: [:],
+            client: .webRemix,
+            auth: brandAuth
+        )
+        #expect(brandRequest.value(forHTTPHeaderField: "X-Goog-PageId") == "1029384756")
+
+        let primaryAuth = AuthState(
+            cookies: ["SAPISID": "sid"],
+            dataSyncId: "987654321||"
+        )
+        let primaryRequest = RequestBuilder.buildRequest(
+            config: .music,
+            endpoint: "browse",
+            body: [:],
+            client: .webRemix,
+            auth: primaryAuth
+        )
+        #expect(primaryRequest.value(forHTTPHeaderField: "X-Goog-PageId") == nil)
+    }
+
+    @Test("extractBrandAccounts parses primary and brand channels from accounts_list JSON")
+    func extractBrandAccounts() {
+        let json: [String: Any] = [
+            "actions": [
+                [
+                    "openPopupAction": [
+                        "popup": [
+                            "multiPageMenuRenderer": [
+                                "sections": [
+                                    [
+                                        "accountSectionListRenderer": [
+                                            "contents": [
+                                                [
+                                                    "accountItemSectionRenderer": [
+                                                        "contents": [
+                                                            [
+                                                                "accountItemRenderer": [
+                                                                    "accountName": ["simpleText": "Natalie"],
+                                                                    "channelHandle": ["simpleText": "@natalie"],
+                                                                    "accountByline": ["simpleText": "No subscribers"],
+                                                                    "isSelected": false,
+                                                                    "serviceEndpoint": [
+                                                                        "selectActiveIdentityEndpoint": [
+                                                                            "supportedTokens": [
+                                                                                ["datasyncIdToken": ["datasyncIdToken": "987654321||"]]
+                                                                            ]
+                                                                        ]
+                                                                    ]
+                                                                ]
+                                                            ],
+                                                            [
+                                                                "accountItemRenderer": [
+                                                                    "accountName": ["simpleText": "Music Brand"],
+                                                                    "channelHandle": ["simpleText": "@musicbrand"],
+                                                                    "accountByline": ["simpleText": "Brand Account"],
+                                                                    "isSelected": true,
+                                                                    "serviceEndpoint": [
+                                                                        "selectActiveIdentityEndpoint": [
+                                                                            "supportedTokens": [
+                                                                                ["datasyncIdToken": ["datasyncIdToken": "1029384756||987654321"]]
+                                                                            ]
+                                                                        ]
+                                                                    ]
+                                                                ]
+                                                            ]
+                                                        ]
+                                                    ]
+                                                ]
+                                            ]
+                                        ]
+                                    ]
+                                ]
+                            ]
+                        ]
+                    ]
+                ]
+            ]
+        ]
+
+        let accounts = InnerTubeClient.extractBrandAccounts(from: json)
+        #expect(accounts.count == 2)
+        #expect(accounts[0].name == "Natalie")
+        #expect(accounts[0].pageId == nil)
+        #expect(!accounts[0].isSelected)
+        #expect(accounts[1].name == "Music Brand")
+        #expect(accounts[1].handle == "@musicbrand")
+        #expect(accounts[1].pageId == "1029384756")
+        #expect(accounts[1].dataSyncId == "1029384756||987654321")
+        #expect(accounts[1].isSelected)
+    }
 }

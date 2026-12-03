@@ -29,3 +29,32 @@ public struct AccountInfo: Sendable, Hashable, Codable {
         self.channelId = channelId
     }
 }
+
+/// Brand or primary channel entry from `account/accounts_list`.
+public struct BrandAccountInfo: Sendable, Hashable, Codable {
+    public var name: String
+    public var handle: String?
+    public var byline: String?
+    public var thumbnailUrl: String?
+    public var dataSyncId: String?
+    public var pageId: String?
+    public var isSelected: Bool
+
+    public init(
+        name: String,
+        handle: String? = nil,
+        byline: String? = nil,
+        thumbnailUrl: String? = nil,
+        dataSyncId: String? = nil,
+        pageId: String? = nil,
+        isSelected: Bool = false
+    ) {
+        self.name = name
+        self.handle = handle
+        self.byline = byline
+        self.thumbnailUrl = thumbnailUrl
+        self.dataSyncId = dataSyncId
+        self.pageId = pageId
+        self.isSelected = isSelected
+    }
+}
